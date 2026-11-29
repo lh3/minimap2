@@ -226,7 +226,7 @@ static mm_reg1_t *align_regs(const mm_mapopt_t *opt, const mm_idx_t *mi, void *k
 
 void mm_map_frag_core(const mm_idx_t *mi, int n_segs, const int *qlens, const char **seqs, int *n_regs, mm_reg1_t **regs, mm_tbuf_t *b, const mm_mapopt_t *opt, const char *qname)
 {
-	int i, j, rep_len, qlen_sum, n_regs0, n_mini_pos;
+	int i, j, rep_len, qlen_sum, n_regs0, n_mini_pos, v_max_iter, v_max_skip, v_rmq_inner;
 	int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR), is_sr_rna = !!(opt->flag & MM_F_SR_RNA);
 	uint32_t hash;
 	int64_t n_a;
@@ -270,13 +270,71 @@ void mm_map_frag_core(const mm_idx_t *mi, int n_segs, const int *qlens, const ch
 		if (max_chain_gap_ref < opt->max_gap) max_chain_gap_ref = opt->max_gap;
 	} else max_chain_gap_ref = opt->max_gap;
 
+	v_max_iter = opt->max_chain_iter;
+	v_max_skip = opt->max_chain_skip;
+	v_rmq_inner = opt->rmq_inner_dist;
+
+	if ((opt->flag & MM_F_ADAPTIVE) && (opt->flag & (MM_F_LRHQ | MM_F_HIFI))) {
+		// Self-normalizing cluster-relative anchor pruning & signal-fraction DP/RMQ decay:
+		// 1. Scan sorted anchors a[] into contiguous target clusters (gap <= max_chain_gap_ref)
+		//    to find the largest cluster size max_cnt.
+		// 2. Compute noise_ratio = n_a / max_cnt (ex_noise = noise_ratio - 1) and compact out
+		//    clusters below max(opt->min_cnt, max_cnt >> 2, opt->min_cnt + add), where
+		//    add = min((int)(ex_noise / 6.0), max_add) (1 for HiFi, 0 for lr:hq).
+		// 3. Scale v_max_iter, v_max_skip, and v_rmq_inner by max(0.15, 1.0 / (1.0 + ex_noise)).
+		if (n_a > 32 && opt->min_cnt >= 2) {
+			int64_t i, k = 0, start = 0, max_cnt = 0;
+			int32_t window = max_chain_gap_ref;
+			for (i = 1; i <= n_a; ++i) {
+				if (i == n_a || (a[i].x >> 32) != (a[i - 1].x >> 32) ||
+				    (int32_t)a[i].x - (int32_t)a[i - 1].x > window) {
+					if (i - start > max_cnt) max_cnt = i - start;
+					start = i;
+				}
+			}
+			double noise_ratio = (double)n_a / (max_cnt > 0 ? max_cnt : 1);
+			double ex_noise = (noise_ratio > 1.0) ? (noise_ratio - 1.0) : 0.0;
+			int eff_min_cnt = (int)(max_cnt >> 2);
+			if (eff_min_cnt < opt->min_cnt) eff_min_cnt = opt->min_cnt;
+			int max_add = (opt->flag & MM_F_HIFI) ? 1 : 0;
+			int add = (int)(ex_noise / 6.0);
+			if (add > max_add) add = max_add;
+			if (opt->min_cnt + add > eff_min_cnt) eff_min_cnt = opt->min_cnt + add;
+			start = 0;
+			for (i = 1; i <= n_a; ++i) {
+				if (i == n_a || (a[i].x >> 32) != (a[i - 1].x >> 32) ||
+				    (int32_t)a[i].x - (int32_t)a[i - 1].x > window) {
+					if (i - start >= eff_min_cnt) {
+						if (k != start) {
+							int64_t j;
+							for (j = start; j < i; ++j) a[k++] = a[j];
+						} else k = i;
+					}
+					start = i;
+				}
+			}
+			n_a = k;
+
+			if (n_a > 32) {
+				double decay = 1.0 / (1.0 + ex_noise);
+				if (decay < 0.15) decay = 0.15;
+				int32_t r_iter = (int32_t)(opt->max_chain_iter * decay);
+				int32_t r_skip = (int32_t)(opt->max_chain_skip * decay);
+				int32_t r_rmq  = (int32_t)(opt->rmq_inner_dist * decay);
+				if (r_iter < v_max_iter) v_max_iter = r_iter;
+				if (r_skip < v_max_skip) v_max_skip = r_skip;
+				if (r_rmq  < v_rmq_inner) v_rmq_inner = r_rmq;
+			}
+		}
+	}
+
 	chn_pen_gap  = opt->chain_gap_scale * 0.01 * mi->k;
 	chn_pen_skip = opt->chain_skip_scale * 0.01 * mi->k;
 	if (opt->flag & MM_F_RMQ) {
 		a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
 						  chn_pen_gap, chn_pen_skip, n_a, a, &n_regs0, &u, b->km);
 	} else {
-		a = mg_lchain_dp(max_chain_gap_ref, max_chain_gap_qry, opt->bw, opt->max_chain_skip, opt->max_chain_iter, opt->min_cnt, opt->min_chain_score,
+		a = mg_lchain_dp(max_chain_gap_ref, max_chain_gap_qry, opt->bw, v_max_skip, v_max_iter, opt->min_cnt, opt->min_chain_score,
 						 chn_pen_gap, chn_pen_skip, is_splice, n_segs, n_a, a, &n_regs0, &u, b->km);
 	}
 
@@ -287,7 +345,7 @@ void mm_map_frag_core(const mm_idx_t *mi, int n_segs, const int *qlens, const ch
 			for (i = 0, n_a = 0; i < n_regs0; ++i) n_a += (int32_t)u[i];
 			kfree(b->km, u);
 			radix_sort_128x(a, a + n_a);
-			a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw_long, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
+			a = mg_lchain_rmq(opt->max_gap, v_rmq_inner, opt->bw_long, v_max_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
 							  chn_pen_gap, chn_pen_skip, n_a, a, &n_regs0, &u, b->km);
 		}
 	} else if (opt->max_occ > opt->mid_occ && rep_len > 0 && !(opt->flag & MM_F_RMQ)) { // re-chain, mostly for short reads
