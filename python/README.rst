@@ -87,11 +87,14 @@ This constructor accepts the following arguments:
 
 * **extra_flags**: additional flags defined in minimap.h
 
-* **cap_kalloc**: threshold in bytes for recycling the per-thread allocation
-  pool. Corresponds to :code:`--cap-kalloc` on the command line.
+* **cap_kalloc**: per-thread allocation pool recycling threshold as an integer
+  number of bytes (default 500,000,000). Use 0 to disable this threshold.
+  Corresponds to :code:`--cap-kalloc` on the command line.
 
-* **cap_sw_mem**: maximum number of cells in a Smith–Waterman alignment matrix.
-  Corresponds to :code:`--cap-sw-mem` on the command line.
+* **cap_sw_mem**: maximum number of cells in a Smith–Waterman alignment matrix,
+  as an integer (default 100,000,000, or 0 for the splice and cDNA presets).
+  Use 0 to disable this limit. Corresponds to :code:`--cap-sw-mem` on the
+  command line.
 
 * **fn_idx_out**: name of file to which the index is written. This parameter
   has no effect if **seq** is set.
