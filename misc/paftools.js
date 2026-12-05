@@ -285,11 +285,11 @@ function paf_liftover(args)
 		else if (c == 'd') max_div = parseFloat(getopt.arg);
 	}
 	if (args.length - getopt.ind < 2) {
-		print("Usage: paftools.js liftover [options] <aln.paf> <query.bed>");
-		print("Options:");
-		print("  -q INT    min mapping quality [" + min_mapq + "]");
-		print("  -l INT    min alignment length [" + min_len + "]");
-		print("  -d FLOAT  max sequence divergence (>=1 to disable) [1]");
+		warn("Usage: paftools.js liftover [options] <aln.paf> <query.bed>");
+		warn("Options:");
+		warn("  -q INT    min mapping quality [" + min_mapq + "]");
+		warn("  -l INT    min alignment length [" + min_len + "]");
+		warn("  -d FLOAT  max sequence divergence (>=1 to disable) [1]");
 		exit(1);
 	}
 	var bed = read_bed(args[getopt.ind+1], to_merge);
@@ -400,14 +400,14 @@ function paf_call(args)
 	if (fa_tmp != null) fa = fa_tmp[0], fa_lens = fa_tmp[1], is_vcf = true;
 
 	if (args.length == getopt.ind) {
-		print("Usage: sort -k6,6 -k8,8n <with-cs.paf> | paftools.js call [options] -");
-		print("Options:");
-		print("  -l INT    min alignment length to compute coverage ["+min_cov_len+"]");
-		print("  -L INT    min alignment length to call variants ["+min_var_len+"]");
-		print("  -q INT    min mapping quality ["+min_mapq+"]");
-		print("  -g INT    short/long gap threshold (for statistics only) ["+gap_thres+"]");
-		print("  -f FILE   reference sequences (enabling VCF output) [null]");
-		print("  -s NAME   sample name in VCF header ["+sample_name+"]");
+		warn("Usage: sort -k6,6 -k8,8n <with-cs.paf> | paftools.js call [options] -");
+		warn("Options:");
+		warn("  -l INT    min alignment length to compute coverage ["+min_cov_len+"]");
+		warn("  -L INT    min alignment length to call variants ["+min_var_len+"]");
+		warn("  -q INT    min mapping quality ["+min_mapq+"]");
+		warn("  -g INT    short/long gap threshold (for statistics only) ["+gap_thres+"]");
+		warn("  -f FILE   reference sequences (enabling VCF output) [null]");
+		warn("  -s NAME   sample name in VCF header ["+sample_name+"]");
 		exit(1);
 	}
 
@@ -620,11 +620,11 @@ function paf_asmstat(args)
 		else if (c == 'q') min_query_len = parseInt(getopt.arg);
 	}
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js asmstat [options] <ref.fa.fai> <asm1.paf> [...]");
-		print("Options:");
-		print("  -q INT     ignore query shorter than INT [0]");
-		print("  -l INT     min alignment block length [" + min_seg_len + "]");
-		print("  -d FLOAT   max gap-compressed sequence divergence [" + max_diff + "]");
+		warn("Usage: paftools.js asmstat [options] <ref.fa.fai> <asm1.paf> [...]");
+		warn("Options:");
+		warn("  -q INT     ignore query shorter than INT [0]");
+		warn("  -l INT     min alignment block length [" + min_seg_len + "]");
+		warn("  -d FLOAT   max gap-compressed sequence divergence [" + max_diff + "]");
 		exit(1);
 	}
 
@@ -874,12 +874,12 @@ function paf_asmgene(args)
 
 	var n_fn = args.length - getopt.ind;
 	if (n_fn < 2) {
-		print("Usage: paftools.js asmgene [options] <ref-splice.paf> <asm-splice.paf> [...]");
-		print("Options:");
-		print("  -i FLOAT     min identity [" + opt.min_iden + "]");
-		print("  -c FLOAT     min coverage [" + opt.min_cov + "]");
-		print("  -a           only evaluate genes mapped to the autosomes");
-		print("  -e           print fragmented/missing genes");
+		warn("Usage: paftools.js asmgene [options] <ref-splice.paf> <asm-splice.paf> [...]");
+		warn("Options:");
+		warn("  -i FLOAT     min identity [" + opt.min_iden + "]");
+		warn("  -c FLOAT     min coverage [" + opt.min_cov + "]");
+		warn("  -a           only evaluate genes mapped to the autosomes");
+		warn("  -e           print fragmented/missing genes");
 		exit(1);
 	}
 
@@ -1014,7 +1014,7 @@ function paf_stat(args)
 		else if (c == 'c') count_err = true;
 
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js stat [-c] [-l gapOutLen] <in.sam>|<in.paf>");
+		warn("Usage: paftools.js stat [-c] [-l gapOutLen] <in.sam>|<in.paf>");
 		exit(1);
 	}
 
@@ -1229,10 +1229,10 @@ function paf_bedcov(args)
 	}
 
 	if (args.length - getopt.ind < 2) {
-		print("Usage: paftools.js bedcov [options] <regions.bed> <target.bed>");
-		print("Options:");
-		print("  -e FILE    exclude target regions (2nd file) overlapping BED FILE []");
-		print("  -p         print number of covered bases for each target");
+		warn("Usage: paftools.js bedcov [options] <regions.bed> <target.bed>");
+		warn("Options:");
+		warn("  -e FILE    exclude target regions (2nd file) overlapping BED FILE []");
+		warn("  -p         print number of covered bases for each target");
 		exit(1);
 	}
 
@@ -1318,11 +1318,11 @@ function paf_vcfpair(args)
 		throw("for a male, -g must be specified to properly handle PARs on chrX");
 
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js vcfpair [options] <in.pair.vcf>");
-		print("Options:");
-		print("  -m       the sample is male");
-		print("  -g STR   human genome version '37' []");
-		print("  -s STR   sample name [" + sample + "]");
+		warn("Usage: paftools.js vcfpair [options] <in.pair.vcf>");
+		warn("Options:");
+		warn("  -m       the sample is male");
+		warn("  -g STR   human genome version '37' []");
+		warn("  -s STR   sample name [" + sample + "]");
 		exit(1);
 	}
 
@@ -1421,10 +1421,10 @@ function paf_view(args)
 	if (line_len == 0) line_len = 0x7fffffff;
 
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js view [options] <in.paf>");
-		print("Options:");
-		print("  -f STR    output format: aln (BLAST-like), maf or lastz-cigar [aln]");
-		print("  -l INT    line length in BLAST-like output [80]");
+		warn("Usage: paftools.js view [options] <in.paf>");
+		warn("Options:");
+		warn("  -f STR    output format: aln (BLAST-like), maf or lastz-cigar [aln]");
+		warn("  -l INT    line length in BLAST-like output [80]");
 		exit(1);
 	}
 
@@ -1589,13 +1589,13 @@ function paf_gff2bed(args)
 	}
 
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js gff2bed [options] <in.gff>");
-		print("Options:");
-		print("  -j       output junction BED");
-		print("  -s       print names in the short form");
-		print("  -u FILE  hg38.fa.fai for chr name conversion");
-		print("  -e       only show transcript tagged with 'Ensembl_canonical'");
-		print("  -g       output GFF (used with -u)");
+		warn("Usage: paftools.js gff2bed [options] <in.gff>");
+		warn("Options:");
+		warn("  -j       output junction BED");
+		warn("  -s       print names in the short form");
+		warn("  -u FILE  hg38.fa.fai for chr name conversion");
+		warn("  -e       only show transcript tagged with 'Ensembl_canonical'");
+		warn("  -g       output GFF (used with -u)");
 		exit(1);
 	}
 
@@ -1748,12 +1748,12 @@ function paf_sam2paf(args)
 		else if (c == 'L') long_cs = true;
 	}
 	if (args.length == getopt.ind) {
-		print("Usage: paftools.js sam2paf [options] <in.sam>");
-		print("Options:");
-		print("  -p      convert primary or supplementary alignments only");
-		print("  -P      convert primary alignments only");
-		print("  -U      convert unmapped reads as well");
-		print("  -L      output the cs tag in the long form");
+		warn("Usage: paftools.js sam2paf [options] <in.sam>");
+		warn("Options:");
+		warn("  -p      convert primary or supplementary alignments only");
+		warn("  -P      convert primary alignments only");
+		warn("  -U      convert unmapped reads as well");
+		warn("  -L      output the cs tag in the long form");
 		exit(1);
 	}
 
@@ -1919,7 +1919,7 @@ function paf_sam2paf(args)
 function paf_delta2paf(args)
 {
 	if (args.length == 0) {
-		print("Usage: paftools.js delta2paf <in.delta>");
+		warn("Usage: paftools.js delta2paf <in.delta>");
 		exit(1);
 	}
 
@@ -2013,9 +2013,9 @@ function paf_splice2bed(args)
 		else if (c == 'm') keep_multi = true;
 	}
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js splice2bed [options] <in.paf>|<in.sam>");
-		print("Options:");
-		print("  -m      keep multiple mappings (SAM flag 0x100)");
+		warn("Usage: paftools.js splice2bed [options] <in.paf>|<in.sam>");
+		warn("Options:");
+		warn("  -m      keep multiple mappings (SAM flag 0x100)");
 		exit(1);
 	}
 
@@ -2271,7 +2271,7 @@ function paf_mapeval(args)
 function paf_mason2fq(args)
 {
 	if (args.length == 0) {
-		print("Usage: paftools.js mason2fq <mason.sam>");
+		warn("Usage: paftools.js mason2fq <mason.sam>");
 		exit(1);
 	}
 
@@ -2352,7 +2352,7 @@ function paf_mason2fq(args)
 function paf_sim2bed(args)
 {
 	if (args.length == 0) {
-		print("Usage: paftools.js sim2bed <sim.txt>");
+		warn("Usage: paftools.js sim2bed <sim.txt>");
 		exit(1);
 	}
 	var buf = new Bytes();
@@ -2387,7 +2387,7 @@ function paf_sim2bed(args)
 function paf_pbsim2fq(args)
 {
 	if (args.length < 2) {
-		print("Usage: paftools.js pbsim2fq <ref.fa.fai> <pbsim1.maf> [[pbsim2.maf] ...]");
+		warn("Usage: paftools.js pbsim2fq <ref.fa.fai> <pbsim1.maf> [[pbsim2.maf] ...]");
 		exit(1);
 	}
 
@@ -2443,7 +2443,7 @@ function paf_pbsim2fq(args)
 function paf_badread2fa(args)
 {
 	if (args.length < 2) {
-		print("Usage: paftools.js badread2fa <ref.fa.fai> <badread.fq>");
+		warn("Usage: paftools.js badread2fa <ref.fa.fai> <badread.fq>");
 		exit(1);
 	}
 
@@ -2501,15 +2501,15 @@ function paf_junceval(args)
 	}
 
 	if (args.length - getopt.ind < 1) {
-		print("Usage: paftools.js junceval [options] <gene.gtf> <aln.sam>");
-		print("Options:");
-		print("  -l INT    tolerance of junction positions (0 for exact) [0]");
-		print("  -p        print overlapping introns");
-		print("  -e        print erroreous overlapping introns");
-		print("  -c        only consider alignments to /^(chr)?([0-9]+|X|Y)$/");
-		print("  -a        miniprot PAF as input");
-		print("  -b        BED as input");
-		print("  -1        only process the first alignment of each query");
+		warn("Usage: paftools.js junceval [options] <gene.gtf> <aln.sam>");
+		warn("Options:");
+		warn("  -l INT    tolerance of junction positions (0 for exact) [0]");
+		warn("  -p        print overlapping introns");
+		warn("  -e        print erroreous overlapping introns");
+		warn("  -c        only consider alignments to /^(chr)?([0-9]+|X|Y)$/");
+		warn("  -a        miniprot PAF as input");
+		warn("  -b        BED as input");
+		warn("  -1        only process the first alignment of each query");
 		exit(1);
 	}
 
@@ -2721,19 +2721,19 @@ function paf_exoneval(args) // adapted from paf_junceval()
 	}
 
 	if (args.length - getopt.ind < 1) {
-		print("Usage: paftools.js exoneval [options] <gene.gtf> <aln.sam>");
-		print("Options:");
-		print("  -l INT    tolerance of junction positions (0 for exact) [0]");
-		print("  -d        evaluate coding regions only (exon regions by default)");
-		print("  -a        miniprot PAF as input (force -d)");
-		print("  -p        print overlapping exons");
-		print("  -e        print erroreous overlapping exons");
-		print("  -c        only consider alignments to /^(chr)?([0-9]+|X|Y)$/");
-		print("  -1        only process the first alignment of each query");
-		print("  -f        skip the first exon in the miniprot mode");
-		print("  -t        skip the first and the last exons");
-		print("  -b        BED as input");
-		print("  -s        compute base Sn and Sp (more memory)");
+		warn("Usage: paftools.js exoneval [options] <gene.gtf> <aln.sam>");
+		warn("Options:");
+		warn("  -l INT    tolerance of junction positions (0 for exact) [0]");
+		warn("  -d        evaluate coding regions only (exon regions by default)");
+		warn("  -a        miniprot PAF as input (force -d)");
+		warn("  -p        print overlapping exons");
+		warn("  -e        print erroreous overlapping exons");
+		warn("  -c        only consider alignments to /^(chr)?([0-9]+|X|Y)$/");
+		warn("  -1        only process the first alignment of each query");
+		warn("  -f        skip the first exon in the miniprot mode");
+		warn("  -t        skip the first and the last exons");
+		warn("  -b        BED as input");
+		warn("  -s        compute base Sn and Sp (more memory)");
 		exit(1);
 	}
 
@@ -2989,11 +2989,11 @@ function paf_ov_eval(args)
 		else if (c == 'f') min_frac = parseFloat(getopt.arg);
 	}
 	if (args.length - getopt.ind < 2) {
-		print("Usage: sort -k6,6 -k8,8n to-ref.paf | paftools.js ov-eval [options] - <ovlp.paf>");
-		print("Options:");
-		print("  -l INT     min overlap length [2000]");
-		print("  -q INT     min mapping quality [10]");
-		print("  -f FLOAT   min fraction of mapped length [0.95]");
+		warn("Usage: sort -k6,6 -k8,8n to-ref.paf | paftools.js ov-eval [options] - <ovlp.paf>");
+		warn("Options:");
+		warn("  -l INT     min overlap length [2000]");
+		warn("  -q INT     min mapping quality [10]");
+		warn("  -f FLOAT   min fraction of mapped length [0.95]");
 		exit(1);
 	}
 
@@ -3140,14 +3140,14 @@ function paf_misjoin(args)
 		else if (c == 'e') show_err = true;
 	}
 	if (args.length == getopt.ind) {
-		print("Usage: paftools.js misjoin [options] <in.paf>");
-		print("Options:");
-		print("  -c FILE   BED for centromeres []");
-		print("  -r FLOAT  count a centromeric event if overlap ratio > FLOAT [" + cen_ratio + "]");
-		print("  -l NUM    min alignment block length [1m]");
-		print("  -g NUM    max gap size [1m]");
-		print("  -e        output misjoins not involving centromeres");
-		print("  -p        output long alignment blocks for debugging");
+		warn("Usage: paftools.js misjoin [options] <in.paf>");
+		warn("Options:");
+		warn("  -c FILE   BED for centromeres []");
+		warn("  -r FLOAT  count a centromeric event if overlap ratio > FLOAT [" + cen_ratio + "]");
+		warn("  -l NUM    min alignment block length [1m]");
+		warn("  -g NUM    max gap size [1m]");
+		warn("  -e        output misjoins not involving centromeres");
+		warn("  -p        output long alignment blocks for debugging");
 		return;
 	}
 	var cen = {};
@@ -3300,15 +3300,15 @@ function paf_sveval(args)
 		else if (c == 'p') print_match = true;
 	}
 	if (args.length - getopt.ind < 2) {
-		print("Usage: paftools.js sveval [options] <base.vcf> <call.vcf>");
-		print("Options:");
-		print("  -r FILE    confident region in BED []");
-		print("  -f INT     min length to discard [" + min_flt + "]");
-		print("  -i INT     min SV length [" + min_size + "]");
-		print("  -x INT     max SV length [" + max_size + "]");
-		print("  -w INT     fuzzy windown size [" + win_size + "]");
-		print("  -d FLOAT   max allele diff if there is a single allele in the window [" + len_diff_ratio + "]");
-		print("  -e         print errors");
+		warn("Usage: paftools.js sveval [options] <base.vcf> <call.vcf>");
+		warn("Options:");
+		warn("  -r FILE    confident region in BED []");
+		warn("  -f INT     min length to discard [" + min_flt + "]");
+		warn("  -i INT     min SV length [" + min_size + "]");
+		warn("  -x INT     max SV length [" + max_size + "]");
+		warn("  -w INT     fuzzy windown size [" + win_size + "]");
+		warn("  -d FLOAT   max allele diff if there is a single allele in the window [" + len_diff_ratio + "]");
+		warn("  -e         print errors");
 		return;
 	}
 
@@ -3434,7 +3434,7 @@ function paf_vcfsel(args)
 
 	var buf = new Bytes();
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js vcfsel [options] <in.vcf>");
+		warn("Usage: paftools.js vcfsel [options] <in.vcf>");
 		return 1;
 	}
 	var file = args[getopt.ind] == "-"? new File() : new File(args[getopt.ind]);
@@ -3471,9 +3471,9 @@ function paf_pafcmp(args)
 
 	var buf = new Bytes();
 	if (args.length - getopt.ind < 2) {
-		print("Usage: paftools.js pafcmp [options] <base.paf> <test.paf>");
-		print("Options:");
-		print("  -q INT    min mapping quality [" + opt.min_mapq + "]");
+		warn("Usage: paftools.js pafcmp [options] <base.paf> <test.paf>");
+		warn("Options:");
+		warn("  -q INT    min mapping quality [" + opt.min_mapq + "]");
 		return 1;
 	}
 
@@ -3581,7 +3581,7 @@ function paf_longcs2seq(args) {
 	while ((c = getopt(args, "q")) != null)
 		if (c == 'q') opt.query = true;
 	if (args.length == getopt.ind) {
-		print("Usage: paftools.js longcs2seq [-q] <long-cs.paf>");
+		warn("Usage: paftools.js longcs2seq [-q] <long-cs.paf>");
 		return;
 	}
 	var re_cs = /([:=*+-])(\d+|[A-Za-z]+)/g
@@ -3622,7 +3622,7 @@ function paf_paf2gff(args) {
 		if (c == 'a') opt.aa = true;
 	}
 	if (args.length == getopt.ind) {
-		print("Usage: paftools.js paf2gff [-a] <in.paf>");
+		warn("Usage: paftools.js paf2gff [-a] <in.paf>");
 		return;
 	}
 	var buf = new Bytes();
@@ -3716,7 +3716,7 @@ function paf_gff2junc(args) {
 		if (c == 'f') feat = getopt.arg;
 	}
 	if (getopt.ind == args.length) {
-		print("Usage: paftools.js gff2junc [-f feature] <in.gff3>");
+		warn("Usage: paftools.js gff2junc [-f feature] <in.gff3>");
 		return;
 	}
 	var buf = new Bytes();
@@ -3760,37 +3760,37 @@ function paf_gff2junc(args) {
 function main(args)
 {
 	if (args.length == 0) {
-		print("Usage: paftools.js <command> [arguments]");
-		print("Commands:");
-		print("  view       convert PAF to BLAST-like (for eyeballing) or MAF");
-		print("  splice2bed convert spliced alignment in PAF/SAM to BED12");
-		print("  sam2paf    convert SAM to PAF");
-		print("  delta2paf  convert MUMmer's delta to PAF");
-		print("  gff2bed    convert GTF/GFF3 to BED12");
-		print("  gff2junc   convert GFF3 to junction BED");
-		print("  longcs2seq convert long-cs PAF to sequences");
-//		print("  paf2gff    convert PAF to GFF3 (tested for miniprot only)");
-		print("");
-		print("  stat       collect basic mapping information in PAF/SAM");
-		print("  asmstat    collect basic assembly information");
-		print("  asmgene    evaluate gene completeness");
-		print("  misjoin    evaluate large-scale misjoins");
-		print("  liftover   simplistic liftOver");
-		print("  call       call variants from asm-to-ref alignment with the cs tag");
-		print("  bedcov     compute the number of bases covered");
-		print("  vcfstat    VCF statistics");
-		print("  sveval     compare two SV callsets in VCF");
-		print("  version    print paftools.js version");
-		print("");
-		print("  mapeval    evaluate mapping accuracy using mason2/PBSIM-simulated FASTQ");
-		print("  pafcmp     compare two PAF files");
-		print("  mason2fq   convert mason2-simulated SAM to FASTQ");
-	print("  sim2bed    convert mason2-simulated read names to BED");
-		print("  pbsim2fq   convert PBSIM-simulated MAF to FASTQ");
-		print("  badread2fa convert Baderead FASTQ to FASTA");
-		print("  junceval   evaluate splice junction consistency with known annotations");
-		print("  exoneval   evaluate exon-level consistency with known annotations");
-		print("  ov-eval    evaluate read overlap sensitivity using read-to-ref mapping");
+		warn("Usage: paftools.js <command> [arguments]");
+		warn("Commands:");
+		warn("  view       convert PAF to BLAST-like (for eyeballing) or MAF");
+		warn("  splice2bed convert spliced alignment in PAF/SAM to BED12");
+		warn("  sam2paf    convert SAM to PAF");
+		warn("  delta2paf  convert MUMmer's delta to PAF");
+		warn("  gff2bed    convert GTF/GFF3 to BED12");
+		warn("  gff2junc   convert GFF3 to junction BED");
+		warn("  longcs2seq convert long-cs PAF to sequences");
+//		warn("  paf2gff    convert PAF to GFF3 (tested for miniprot only)");
+		warn("");
+		warn("  stat       collect basic mapping information in PAF/SAM");
+		warn("  asmstat    collect basic assembly information");
+		warn("  asmgene    evaluate gene completeness");
+		warn("  misjoin    evaluate large-scale misjoins");
+		warn("  liftover   simplistic liftOver");
+		warn("  call       call variants from asm-to-ref alignment with the cs tag");
+		warn("  bedcov     compute the number of bases covered");
+		warn("  vcfstat    VCF statistics");
+		warn("  sveval     compare two SV callsets in VCF");
+		warn("  version    print paftools.js version");
+		warn("");
+		warn("  mapeval    evaluate mapping accuracy using mason2/PBSIM-simulated FASTQ");
+		warn("  pafcmp     compare two PAF files");
+		warn("  mason2fq   convert mason2-simulated SAM to FASTQ");
+	warn("  sim2bed    convert mason2-simulated read names to BED");
+		warn("  pbsim2fq   convert PBSIM-simulated MAF to FASTQ");
+		warn("  badread2fa convert Baderead FASTQ to FASTA");
+		warn("  junceval   evaluate splice junction consistency with known annotations");
+		warn("  exoneval   evaluate exon-level consistency with known annotations");
+		warn("  ov-eval    evaluate read overlap sensitivity using read-to-ref mapping");
 		exit(1);
 	}
 
