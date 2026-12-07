@@ -1512,7 +1512,7 @@ function paf_view(args)
 			}
 			var score = (m = /\tAS:i:(\d+)/.exec(line)) != null? parseInt(m[1]) : 0;
 			var len = t[0].length > t[5].length? t[0].length : t[5].length;
-			print("a " + score);
+			print("a score=" + score);
 			print(["s", padding_str(t[5], len, true), padding_str(t[7], 10, false), padding_str(parseInt(t[8]) - parseInt(t[7]), 10, false),
 					"+", padding_str(t[6], 10, false), s_ref.toString()].join(" "));
 			var qs, qe, ql = parseInt(t[1]);
