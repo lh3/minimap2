@@ -427,3 +427,6 @@ mappy` or [from BioConda][mappyconda] via `conda install -c bioconda mappy`.
 [doi2]: https://doi.org/10.1093/bioinformatics/btab705
 [simde]: https://github.com/nemequ/simde
 [unimap]: https://github.com/lh3/unimap
+## Related MCP resources
+
+- [UniProt Protein Biology MCP](https://mcpstamp.com/free-servers/uniprot-protein-biology-mcp/) provides zero-key protein sequence, domain, and functional annotation lookups from UniProtKB for MCP clients.
