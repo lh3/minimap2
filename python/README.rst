@@ -73,7 +73,7 @@ This constructor accepts the following arguments:
 
 * **w**: minimizer window size, no larger than 255
 
-* **min_cnt**: mininum number of minimizers on a chain
+* **min_cnt**: minimum number of minimizers on a chain
 
 * **min_chain_score**: minimum chaing score
 
