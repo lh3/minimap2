@@ -523,6 +523,7 @@ mm_idx_t *mm_idx_load(FILE *fp)
 	if (fread(magic, 1, 4, fp) != 4) return 0;
 	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
 	if (fread(x, 4, 5, fp) != 5) return 0;
+	if (x[1] < 1 || x[1] > 28 || x[2] > 31) return 0; // corrupt header: k is at most 28; keep 1<<b bucket count sane
 	mi = mm_idx_init(x[0], x[1], x[2], x[4]);
 	mi->n_seq = x[3];
 	mi->seq = (mm_idx_seq_t*)kcalloc(mi->km, mi->n_seq, sizeof(mm_idx_seq_t));
