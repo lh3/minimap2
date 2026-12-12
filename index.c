@@ -523,6 +523,15 @@ mm_idx_t *mm_idx_load(FILE *fp)
 	if (fread(magic, 1, 4, fp) != 4) return 0;
 	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
 	if (fread(x, 4, 5, fp) != 5) return 0;
+	if (x[1] < 1 || x[1] > 28 || x[2] > 31) return 0; // corrupt header: k is at most 28; keep 1<<b bucket count sane
+	if (x[3] > 0) { // each sequence record takes at least 5 bytes; if the file is seekable, reject a count it cannot hold
+		long cur = ftell(fp);
+		if (cur >= 0 && fseek(fp, 0, SEEK_END) == 0) {
+			long end = ftell(fp);
+			if (fseek(fp, cur, SEEK_SET) != 0) return 0;
+			if (end >= cur && (uint64_t)x[3] * 5 > (uint64_t)(end - cur)) return 0;
+		}
+	}
 	mi = mm_idx_init(x[0], x[1], x[2], x[4]);
 	mi->n_seq = x[3];
 	mi->seq = (mm_idx_seq_t*)kcalloc(mi->km, mi->n_seq, sizeof(mm_idx_seq_t));
