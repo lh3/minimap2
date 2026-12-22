@@ -1036,7 +1036,7 @@ void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, 
 	div = 1. - mm_event_identity(&regs[max_i]);
 	if (div < 0.02) div = 0.02;
 	b2 = 0.5 / div; // max value: 25
-	if (b2 * a < b) b2 = (double)a / b;
+	if (a > 0 && b2 * a < b) b2 = (double)b / a;
 	for (i = 0; i < n_regs; ++i) {
 		mm_reg1_t *r = &regs[i];
 		if (r->p == 0) continue;
