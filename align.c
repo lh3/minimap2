@@ -333,6 +333,109 @@ static void mm_append_cigar(mm_reg1_t *r, uint32_t n_cigar, const uint32_t *ciga
 	}
 }
 
+#define MM_EXON_K     12 // shorter exact matches are not searched for
+#define MM_EXON_MAX_N 64 // max number of target pieces
+#define MM_EXON_PAD   30 // bases kept around an exact match or a splice site
+#define MM_EXON_MIN_F 0.3 // min number of exact matches, as a fraction of the query length; with fewer, the wildcards usually win
+
+typedef struct { int32_t st, en, pos; } mm_exon_t; // piece [st,en) of the target, at _pos_ of the joined target
+
+/* Fill a gap that has introns without computing the DP matrix inside them. Only the pieces of the target where an
+ * exon can be are kept: those near an exact match of MM_EXON_K bases to the query, near an annotated splice site or
+ * at the ends of the gap. An alignment to what is left out has an error every MM_EXON_K bases or more often, so it
+ * is replaced by a block of wildcards, with a mismatch every MM_EXON_K bases, which scores higher than whatever
+ * alignment could be there. If the best alignment does not use the wildcards, it is the best one of the full matrix,
+ * with ties broken in the same way. Returns 1 in this case, -1 if ez->score is only an upper bound of the score, or
+ * 0 if nothing was computed. */
+static int mm_align_exons(void *km, const mm_mapopt_t *opt, int qlen, const uint8_t *qseq, int tlen, const uint8_t *tseq, const uint8_t *junc,
+						  const int8_t *mat, int end_bonus, int zdrop, int ksw_flag, ksw_extz_t *ez)
+{
+	const int32_t k = MM_EXON_K, c = mat[0] - mat[1];
+	const uint32_t mask = (1U<<2*k) - 1;
+	int32_t i, j, l, t, n, w, bits, tlen2, pass, n_hit = 0;
+	uint32_t x, *h;
+	uint8_t *tseq2, *junc2, site;
+	mm_exon_t e[MM_EXON_MAX_N];
+
+	if (!(ksw_flag & (KSW_EZ_SPLICE_FOR|KSW_EZ_SPLICE_REV)) || (ksw_flag & KSW_EZ_SPLICE_SCORE)) return 0;
+	if (opt->max_sw_mat > 0 && (int64_t)tlen * qlen > opt->max_sw_mat) return 0;
+	if (opt->transition != 0 && opt->b != opt->transition) return 0;
+	if (mat[1] >= 0 || opt->q + opt->e < c) return 0; // then a mismatch might not be the cheapest error
+	w = (qlen / k + 3) * k - 1; // no alignment to a wildcard block can need more
+	if (qlen < k || tlen < (w + MM_EXON_PAD * 2) * 2) return 0; // too little to gain
+	if (!(opt->flag & MM_F_SPLICE_OLD)) ksw_flag |= KSW_EZ_SPLICE_CMPLX;
+
+	// index the k-mers of the query
+	for (bits = 6; 1<<bits < qlen * 4; ++bits) {}
+	h = Kcalloc(km, uint32_t, 1U<<bits);
+	for (i = l = 0, x = 0; i < qlen; ++i) {
+		if (qseq[i] >= 4) break;
+		x = (x<<2 | qseq[i]) & mask;
+		if (++l >= k) {
+			for (j = (x * 2654435769U) >> (32 - bits); h[j] && h[j] != x + 1; j = (j + 1) & ((1<<bits) - 1)) {}
+			h[j] = x + 1;
+		}
+	}
+	if (i < qlen) { kfree(km, h); return 0; } // an ambiguous base costs less than a mismatch
+
+	// find the target pieces
+	site = !junc? 0 : ksw_flag & KSW_EZ_SPLICE_FOR? 1|2 : 4|8;
+	e[0].st = 0, e[0].en = MM_EXON_PAD, n = 1;
+	for (t = l = 0, x = 0; t < tlen; ++t) {
+		int32_t st = t - k - MM_EXON_PAD, en = t + 1 + MM_EXON_PAD, hit = (t == tlen - 1 || (junc && (junc[t] & site)));
+		if (tseq[t] >= 4) break;
+		x = (x<<2 | tseq[t]) & mask;
+		if (++l >= k && !hit) {
+			for (j = (x * 2654435769U) >> (32 - bits); h[j] && h[j] != x + 1; j = (j + 1) & ((1<<bits) - 1)) {}
+			hit = (h[j] != 0), n_hit += hit;
+		}
+		if (!hit) continue;
+		if (st - e[n-1].en <= w) { // too close to put a wildcard block between them
+			if (e[n-1].en < en) e[n-1].en = en;
+		} else if (n < MM_EXON_MAX_N) {
+			e[n].st = st, e[n++].en = en;
+		} else break;
+	}
+	kfree(km, h);
+	if (t < tlen || n_hit < qlen * MM_EXON_MIN_F) return 0;
+	e[n-1].en = tlen;
+	for (i = 0, tlen2 = 0; i < n; ++i)
+		e[i].pos = tlen2, tlen2 += e[i].en - e[i].st + (i < n - 1? w : 0);
+	if (n == 1 || tlen2 + (tlen2>>1) > tlen) return 0;
+
+	// align to the joined target
+	tseq2 = Kmalloc(km, uint8_t, tlen2 * 2);
+	junc2 = tseq2 + tlen2;
+	memset(junc2, 0, tlen2);
+	for (i = 0; i < n; ++i) {
+		l = e[i].en - e[i].st;
+		memcpy(&tseq2[e[i].pos], &tseq[e[i].st], l);
+		if (junc) memcpy(&junc2[e[i].pos], &junc[e[i].st], l);
+		if (i == n - 1) break;
+		for (j = 0; j < w; ++j)
+			tseq2[e[i].pos + l + j] = j % k == k - 1? KSW_WILD_MIS : j == w - 1? KSW_WILD_MATCH1 : KSW_WILD_MATCH;
+	}
+	ksw_exts2_sse(km, qlen, qseq, tlen2, tseq2, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, end_bonus, opt->junc_bonus, opt->junc_pen,
+				  ksw_flag|KSW_EZ_SPLICE_WILD, junc? junc2 : 0, ez);
+	kfree(km, tseq2);
+
+	// check that the alignment does not use the wildcards, then update the length of the introns
+	for (pass = 0; pass < 2; ++pass) {
+		for (i = j = t = 0; i < ez->n_cigar; ++i) { // t: position on the joined target; j: its piece
+			int32_t op = ez->cigar[i]&0xf, len = ez->cigar[i]>>4, j0 = j;
+			if (op == KSW_CIGAR_INS) continue;
+			while (j < n - 1 && t + len > e[j].pos + (e[j].en - e[j].st)) ++j;
+			if (op == KSW_CIGAR_N_SKIP) {
+				if (j0 < n - 1 && t + 3 > e[j0].pos + (e[j0].en - e[j0].st)) return -1; // the donor signal reads a wildcard
+				if (j > 0 && t + len < e[j].pos + 3) return -1;
+				if (pass) ez->cigar[i] += (uint32_t)((e[j].st - e[j].pos) - (e[j0].st - e[j0].pos)) << 4;
+			} else if (j != j0) return -1;
+			t += len;
+		}
+	}
+	return 1;
+}
+
 static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint8_t *qseq, int tlen, const uint8_t *tseq, const uint8_t *junc,
 						  const int8_t *mat, int w, int end_bonus, int zdrop, int ksw_flag, ksw_extz_t *ez)
 {
@@ -642,12 +745,15 @@ static inline void mm_get_junc(const mm_idx_t *mi, int32_t ctg, int32_t st, int3
 	else memset(junc, 0, en - st);
 }
 
-static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], mm_reg1_t *r, mm_reg1_t *r2, int n_a, mm128_t *a, ksw_extz_t *ez, int splice_flag)
+/* If _bound_ is not NULL, gaps with introns may be left without a CIGAR. Then *bound is set to an upper bound of the
+ * alignment score, and _r_ can't be used. Otherwise, *bound is INT32_MIN. *hard has a bit set for each of these gaps,
+ * for the full matrix to be used at once if _bound_ is NULL in a later call. */
+static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], mm_reg1_t *r, mm_reg1_t *r2, int n_a, mm128_t *a, ksw_extz_t *ez, int splice_flag, int32_t *bound, uint64_t *hard)
 {
 	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE), is_sr_rna = (!!(opt->flag & MM_F_SR_RNA) && is_splice);
 	int32_t rid = a[r->as].x<<1>>33, rev = a[r->as].x>>63, as1, cnt1;
 	uint8_t *tseq, *qseq, *junc, *tseq2 = 0, *junc2 = 0;
-	int32_t i, l, bw, bw_long, dropped = 0, ksw_flag = 0, rs0, re0, qs0, qe0;
+	int32_t i, l, bw, bw_long, dropped = 0, bounded = 0, max_drop = INT32_MIN, ksw_flag = 0, rs0, re0, qs0, qe0;
 	int32_t rs, re, qs, qe;
 	int32_t rs1, qs1, re1, qe1;
 	int8_t mat[25];
@@ -836,7 +942,17 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 				int32_t skip_full = 0;
 				if (is_sr_rna)
 					skip_full = mm_align_sr_rna(km, opt, qe - qs, qseq, re - rs, tseq, junc, tseq2, junc2, mat, bw1, -1, opt->zdrop, ksw_flag|KSW_EZ_APPROX_MAX, ez);
-				if (!skip_full)
+				else if (is_splice && (bound || !(*hard>>(i&63)&1)))
+					skip_full = mm_align_exons(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, -1, opt->zdrop, ksw_flag|KSW_EZ_APPROX_MAX, ez);
+				if (skip_full < 0 && bound) { // only the bound is needed for now
+					mm_enlarge_cigar(r, 1);
+					l = r->p->dp_score + (qe - qs) * opt->a; // the score can't be higher than this if Z-drop ends the alignment here
+					max_drop = max_drop > l? max_drop : l;
+					r->p->dp_score += ez->score;
+					bounded = 1, rs = re, qs = qe, *hard |= 1ULL<<(i&63);
+					continue;
+				}
+				if (skip_full <= 0)
 					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, opt->zdrop, ksw_flag|KSW_EZ_APPROX_MAX, ez); // first pass: with approximate Z-drop
 			}
 			// test Z-drop and inversion Z-drop
@@ -889,6 +1005,15 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		qe1 = qe + (ez->reach_end? qe0 - qe : ez->max_q + 1);
 	}
 	assert(qe1 <= qlen);
+
+	if (bound) *bound = !bounded? INT32_MIN : r->p->dp_score > max_drop? r->p->dp_score : max_drop;
+	if (bounded) { // incomplete CIGAR
+		r->p->dp_score = *bound;
+		if (tseq2) kfree(km, tseq2);
+		kfree(km, tseq);
+		kfree(km, junc);
+		return;
+	}
 
 	r->rs = rs1, r->re = re1;
 	if (!rev || (opt->flag & MM_F_QSTRAND)) r->qs = qs1, r->qe = qe1;
@@ -1067,14 +1192,24 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
 		mm_reg1_t r2; // only used for inversion
 		if ((opt->flag&MM_F_SPLICE) && (opt->flag&MM_F_SPLICE_FOR) && (opt->flag&MM_F_SPLICE_REV)) { // then do two rounds of alignments for both strands
 			mm_reg1_t s[2], s2[2], *r;
+			int32_t bound[2] = { INT32_MIN, INT32_MIN };
+			uint64_t hard[2] = { 0, 0 };
 			s[0] = s[1] = regs[i];
-			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR); // assume the transcript is on the + strand of the genome
+			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, &bound[0], &hard[0]); // assume the transcript is on the + strand of the genome
 			if ((opt->flag&MM_F_SR_RNA) && regs[i].qe - regs[i].qs == regs[i].re - regs[i].rs && s[0].qe - s[0].qs == s[0].re - s[0].rs && s[0].qs == 0 && s[0].qe == qlen) {
 				regs[i] = s[0], r2 = s2[0];
 				regs[i].p->trans_strand = 0;
 			} else {
 				int which, trans_strand;
-				mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV); // assume the transcript on the - strand
+				mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, &bound[1], &hard[1]); // assume the transcript on the - strand
+				while (bound[0] > INT32_MIN || bound[1] > INT32_MIN) { // if a strand only has an upper bound of its score, it must be lower than the score of the other strand
+					int j = bound[0] > bound[1]? 0 : 1;
+					if (bound[!j] == INT32_MIN && bound[j] < s[!j].p->dp_score) break;
+					free(s[j].p);
+					s[j] = regs[i];
+					mm_align1(km, opt, mi, qlen, qseq0, &s[j], &s2[j], n_a, a, &ez, j == 0? MM_F_SPLICE_FOR : MM_F_SPLICE_REV, 0, &hard[j]);
+					bound[j] = INT32_MIN;
+				}
 				if (s[0].p->dp_score > s[1].p->dp_score) which = 0, trans_strand = 1;
 				else if (s[0].p->dp_score < s[1].p->dp_score) which = 1, trans_strand = 2;
 				else trans_strand = 3, which = (qlen + s[0].p->dp_score) & 1; // randomly choose a strand, effectively
@@ -1095,7 +1230,8 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
 				}
 			}
 		} else { // one round of alignment
-			mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag);
+			uint64_t hard = 0;
+			mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, 0, &hard);
 			if (opt->flag&MM_F_SPLICE)
 				regs[i].p->trans_strand = opt->flag&MM_F_SPLICE_FOR? 1 : 2;
 		}

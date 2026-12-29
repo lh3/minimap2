@@ -17,6 +17,12 @@
 #define KSW_EZ_SPLICE_FLANK 0x400
 #define KSW_EZ_SPLICE_CMPLX 0x800  // use the miniprot splice model
 #define KSW_EZ_SPLICE_SCORE 0x1000 // use splice score
+#define KSW_EZ_SPLICE_WILD 0x4000 // the target has wildcard bases, for ksw_exts2
+
+// target bases for KSW_EZ_SPLICE_WILD. An intron may start at or next to them at a score of 1, or end there at 0
+#define KSW_WILD_MATCH  5 // matches any base
+#define KSW_WILD_MIS    6 // mismatches any base
+#define KSW_WILD_MATCH1 7 // matches any base, plus 1
 
 // The subset of CIGAR operators used by ksw code.
 // Use MM_CIGAR_* from minimap.h if you need the full list.
