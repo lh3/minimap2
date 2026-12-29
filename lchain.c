@@ -145,6 +145,187 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
  *   u[]: score<<32 | #anchors (sum of lower 32 bits of u[] is the returned length of a[])
  * input a[] is deallocated on return
  */
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+
+static int mm_has_avx512f(void)
+{
+	static int cached = -1;
+	int val = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+	if (val >= 0) return val;
+	unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+	val = 0;
+	__asm__ volatile ("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0), "c"(0));
+	if (eax >= 7) {
+		__asm__ volatile ("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1), "c"(0));
+		if ((ecx >> 27) & 1) { /* OSXSAVE */
+			uint32_t xlo = 0, xhi = 0;
+			__asm__ volatile ("xgetbv" : "=a"(xlo), "=d"(xhi) : "c"(0));
+			if ((xlo & 0xe6u) == 0xe6u) {
+				__asm__ volatile ("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(7), "c"(0));
+				val = ((ebx >> 16) & 1) ? 1 : 0; /* AVX512F */
+			}
+		}
+	}
+	__atomic_store_n(&cached, val, __ATOMIC_RELEASE);
+	return val;
+}
+
+__attribute__((target("avx512f")))
+static mm128_t *mg_lchain_dp_avx512(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter, int min_cnt, int min_sc,
+                                    float chn_pen_gap, float chn_pen_skip, int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
+{
+	int32_t *f, *t, *v, *ax, *ay, *aq, n_u, n_v, mmax_f = 0, max_drop = bw;
+	int64_t *p, i, j, max_ii, st = 0;
+	uint64_t *u;
+
+	const __m512i v_zero = _mm512_setzero_si512();
+	const __m512i v_one  = _mm512_set1_epi32(1);
+	const __m512i v_max_dx = _mm512_set1_epi32(max_dist_x);
+	const __m512i v_max_dy = _mm512_set1_epi32(max_dist_y);
+	const __m512i v_bw   = _mm512_set1_epi32(bw);
+	const __m512i v_255  = _mm512_set1_epi32(255);
+	const __m512i v_128  = _mm512_set1_epi32(128);
+	const __m512i v_mant_mask = _mm512_set1_epi32(~(255 << 23));
+	const __m512i v_exp127    = _mm512_set1_epi32(127 << 23);
+	const __m512  v_gap  = _mm512_set1_ps(chn_pen_gap);
+	const __m512  v_skip = _mm512_set1_ps(chn_pen_skip);
+	const __m512  v_half = _mm512_set1_ps(0.5f);
+	const __m512  v_c0   = _mm512_set1_ps(-0.34484843f);
+	const __m512  v_c1   = _mm512_set1_ps(2.02466578f);
+	const __m512  v_c2   = _mm512_set1_ps(0.67487759f);
+	const __m512  v_fzero = _mm512_setzero_ps();
+
+	p  = Kmalloc(km, int64_t, n);
+	f  = Kmalloc(km, int32_t, n);
+	v  = Kmalloc(km, int32_t, n);
+	t  = Kcalloc(km, int32_t, n);
+	ax = Kmalloc(km, int32_t, n);
+	ay = Kmalloc(km, int32_t, n);
+	aq = Kmalloc(km, int32_t, n);
+
+	for (i = 0; i < n; ++i) {
+		ax[i] = (int32_t)a[i].x;
+		ay[i] = (int32_t)a[i].y;
+		aq[i] = (int32_t)(a[i].y >> 32 & 0xff);
+	}
+
+	for (i = 0, max_ii = -1; i < n; ++i) {
+		int64_t max_j = -1, end_j;
+		int32_t max_f = aq[i], n_skip = 0;
+		const __m512i v_axi = _mm512_set1_epi32(ax[i]);
+		const __m512i v_ayi = _mm512_set1_epi32(ay[i]);
+
+		while (st < i && (a[i].x >> 32 != a[st].x >> 32 || a[i].x > a[st].x + max_dist_x)) ++st;
+		if (i - st > max_iter) st = i - max_iter;
+
+		j = i - 1;
+		while (j - 15 >= st) {
+			int64_t base = j - 15;
+			__m512i v_ax = _mm512_loadu_si512((const void*)&ax[base]);
+			__m512i v_ay = _mm512_loadu_si512((const void*)&ay[base]);
+			__m512i v_dq = _mm512_sub_epi32(v_ayi, v_ay);
+			__m512i v_dr = _mm512_sub_epi32(v_axi, v_ax);
+			__m512i v_dd = _mm512_abs_epi32(_mm512_sub_epi32(v_dr, v_dq));
+			__mmask16 m_valid = _mm512_cmpgt_epi32_mask(v_dq, v_zero);
+			m_valid &= _mm512_cmple_epi32_mask(v_dq, v_max_dx);
+			m_valid &= _mm512_cmple_epi32_mask(v_dq, v_max_dy);
+			m_valid &= _mm512_cmpneq_epi32_mask(v_dr, v_zero);
+			m_valid &= _mm512_cmple_epi32_mask(v_dd, v_bw);
+
+			if (m_valid) {
+				__m512i v_aq = _mm512_loadu_si512((const void*)&aq[base]);
+				__m512i v_fj = _mm512_loadu_si512((const void*)&f[base]);
+				__m512i v_dg = _mm512_min_epi32(v_dr, v_dq);
+				__m512i v_sc = _mm512_min_epi32(v_aq, v_dg);
+				__mmask16 m_pen = m_valid & (_mm512_cmpneq_epi32_mask(v_dd, v_zero) | _mm512_cmpgt_epi32_mask(v_dg, v_aq));
+				if (m_pen) {
+					__m512 f_dd = _mm512_cvtepi32_ps(v_dd);
+					__m512 f_dg = _mm512_cvtepi32_ps(v_dg);
+					__m512 lin_pen = _mm512_add_ps(_mm512_mul_ps(v_gap, f_dd), _mm512_mul_ps(v_skip, f_dg));
+					__mmask16 m_dd1 = m_pen & _mm512_cmpge_epi32_mask(v_dd, v_one);
+					__m512 log_pen = v_fzero;
+					if (m_dd1) {
+						__m512 x_f = _mm512_cvtepi32_ps(_mm512_add_epi32(v_dd, v_one));
+						__m512i zi = _mm512_castps_si512(x_f);
+						__m512 log2_exp = _mm512_cvtepi32_ps(_mm512_sub_epi32(_mm512_and_si512(_mm512_srli_epi32(zi, 23), v_255), v_128));
+						__m512 zf = _mm512_castsi512_ps(_mm512_or_si512(_mm512_and_si512(zi, v_mant_mask), v_exp127));
+						__m512 poly = _mm512_sub_ps(_mm512_mul_ps(_mm512_add_ps(_mm512_mul_ps(v_c0, zf), v_c1), zf), v_c2);
+						log_pen = _mm512_mask_add_ps(v_fzero, m_dd1, log2_exp, poly);
+					}
+					__m512i v_pen = _mm512_cvttps_epi32(_mm512_add_ps(lin_pen, _mm512_mul_ps(v_half, log_pen)));
+					v_sc = _mm512_mask_sub_epi32(v_sc, m_pen, v_sc, v_pen);
+				}
+				v_sc = _mm512_add_epi32(v_sc, v_fj);
+				int32_t sc_buf[16];
+				_mm512_storeu_si512((void*)sc_buf, v_sc);
+				uint32_t bits = (uint32_t)m_valid;
+				while (bits) {
+					int lane = 31 - __builtin_clz(bits);
+					bits ^= (1u << lane);
+					int64_t jj = base + lane;
+					int32_t sc = sc_buf[lane];
+					if (sc > max_f) {
+						max_f = sc;
+						max_j = jj;
+						if (n_skip > 0) --n_skip;
+					} else if (t[jj] == (int32_t)i) {
+						if (++n_skip > max_skip) {
+							j = jj;
+							goto done_inner_avx512;
+						}
+					}
+					if (p[jj] >= 0) t[p[jj]] = (int32_t)i;
+				}
+			}
+			j -= 16;
+		}
+		for (; j >= st; --j) {
+			int32_t sc = comput_sc(&a[i], &a[j], max_dist_x, max_dist_y, bw, chn_pen_gap, chn_pen_skip, 0, 1);
+			if (sc == INT32_MIN) continue;
+			sc += f[j];
+			if (sc > max_f) {
+				max_f = sc, max_j = j;
+				if (n_skip > 0) --n_skip;
+			} else if (t[j] == (int32_t)i) {
+				if (++n_skip > max_skip)
+					break;
+			}
+			if (p[j] >= 0) t[p[j]] = (int32_t)i;
+		}
+done_inner_avx512:
+		end_j = j;
+		if (max_ii < 0 || a[i].x - a[max_ii].x > (uint64_t)max_dist_x) {
+			int32_t max = INT32_MIN;
+			max_ii = -1;
+			for (j = i - 1; j >= st; --j)
+				if (max < f[j]) max = f[j], max_ii = j;
+		}
+		if (max_ii >= 0 && max_ii < end_j) {
+			int32_t tmp = comput_sc(&a[i], &a[max_ii], max_dist_x, max_dist_y, bw, chn_pen_gap, chn_pen_skip, 0, 1);
+			if (tmp != INT32_MIN && max_f < tmp + f[max_ii])
+				max_f = tmp + f[max_ii], max_j = max_ii;
+		}
+		f[i] = max_f, p[i] = max_j;
+		v[i] = max_j >= 0 && v[max_j] > max_f ? v[max_j] : max_f;
+		if (max_ii < 0 || (a[i].x - a[max_ii].x <= (uint64_t)max_dist_x && f[max_ii] < f[i]))
+			max_ii = i;
+		if (mmax_f < max_f) mmax_f = max_f;
+	}
+
+	kfree(km, ax); kfree(km, ay); kfree(km, aq);
+	u = mg_chain_backtrack(km, n, f, p, v, t, min_cnt, min_sc, max_drop, &n_u, &n_v);
+	*n_u_ = n_u, *_u = u;
+	kfree(km, p); kfree(km, f); kfree(km, t);
+	if (n_u == 0) {
+		kfree(km, a); kfree(km, v);
+		return 0;
+	}
+	return compact_a(km, n_u, u, n_v, v, a);
+}
+#endif
+
 mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
 					  int is_cdna, int n_seg, int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
 { // TODO: make sure this works when n has more than 32 bits
@@ -160,6 +341,10 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 	if (max_dist_x < bw) max_dist_x = bw;
 	if (max_dist_y < bw && !is_cdna) max_dist_y = bw;
 	if (is_cdna) max_drop = INT32_MAX;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+	if (!is_cdna && n_seg == 1 && n >= 32 && mm_has_avx512f())
+		return mg_lchain_dp_avx512(max_dist_x, max_dist_y, bw, max_skip, max_iter, min_cnt, min_sc, chn_pen_gap, chn_pen_skip, n, a, n_u_, _u, km);
+#endif
 	p = Kmalloc(km, int64_t, n);
 	f = Kmalloc(km, int32_t, n);
 	v = Kmalloc(km, int32_t, n);
