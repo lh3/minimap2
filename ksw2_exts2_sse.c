@@ -66,8 +66,8 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 	int with_cigar = !(flag&KSW_EZ_SCORE_ONLY), approx_max = !!(flag&KSW_EZ_APPROX_MAX);
 	int32_t *H = 0, H0 = 0, last_H0_t = 0;
 	uint8_t *qr, *sf, *mem, *mem2 = 0;
-	__m128i q_, q2_, qe_, zero_, sc_mch_, sc_mis_, sc_N_, m1_;
-	__m128i *u, *v, *x, *y, *x2, *s, *p = 0, *donor, *acceptor;
+	__m128i q_, q2_, qe_, zero_, sc_mch_, sc_N_, m1_;
+	__m128i *u, *v, *x, *y, *x2, *s, *p = 0, *donor, *acceptor, *mis;
 
 	ksw_reset_extz(ez);
 	if (m <= 1 || qlen <= 0 || tlen <= 0 || q2 <= q + e) return;
@@ -78,7 +78,6 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 	q2_     = _mm_set1_epi8(q2);
 	qe_     = _mm_set1_epi8(q + e);
 	sc_mch_ = _mm_set1_epi8(mat[0]);
-	sc_mis_ = _mm_set1_epi8(mat[1]);
 	sc_N_   = mat[m*m-1] == 0? _mm_set1_epi8(-e) : _mm_set1_epi8(mat[m*m-1]);
 	m1_     = _mm_set1_epi8(m - 1); // wildcard
 
@@ -96,13 +95,14 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		++long_thres;
 	long_diff = long_thres * e - (q2 - q);
 
-	mem = (uint8_t*)kcalloc(km, tlen_ * 9 + qlen_ + 1, 16);
+	mem = (uint8_t*)kcalloc(km, tlen_ * 10 + qlen_ + 1, 16);
 	u = (__m128i*)(((size_t)mem + 15) >> 4 << 4); // 16-byte aligned
 	v = u + tlen_, x = v + tlen_, y = x + tlen_, x2 = y + tlen_;
 	donor = x2 + tlen_, acceptor = donor + tlen_;
-	s = acceptor + tlen_, sf = (uint8_t*)(s + tlen_), qr = sf + tlen_ * 16;
+	mis = acceptor + tlen_, s = mis + tlen_, sf = (uint8_t*)(s + tlen_), qr = sf + tlen_ * 16;
 	memset(u,  -q - e,  tlen_ * 16 * 4); // this set u, v, x, y (because they are in the same array)
 	memset(x2, -q2,     tlen_ * 16);
+	memset(mis, mat[1], tlen_ * 16); // mismatch score of each target base
 	if (!approx_max) {
 		H = (int32_t*)kmalloc(km, tlen_ * 16 * 4);
 		for (t = 0; t < tlen_ * 16; ++t) H[t] = KSW_NEG_INF;
@@ -216,6 +216,16 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		}
 	}
 
+	if (flag & KSW_EZ_SPLICE_WILD) {
+		for (t = 0; t < tlen; ++t) {
+			int i;
+			if (target[t] < KSW_WILD_MATCH) continue;
+			if (target[t] != KSW_WILD_MIS) ((int8_t*)mis)[t] = mat[0] + (target[t] == KSW_WILD_MATCH1);
+			for (i = t > 3? t - 3 : 0; i <= t; ++i) ((int8_t*)donor)[i] = 1; // splice signals that would read a wildcard
+			for (i = t; i <= t + 2 && i < tlen; ++i) ((int8_t*)acceptor)[i] = 0;
+		}
+	}
+
 	for (r = 0, last_st = last_en = -1; r < qlen + tlen - 1; ++r) {
 		int st = 0, en = tlen - 1, st0, en0, st_, en_;
 		int8_t x1, x21, v1, *u8 = (int8_t*)u, *v8 = (int8_t*)v;
@@ -242,7 +252,7 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		// loop fission: set scores first
 		if (!(flag & KSW_EZ_GENERIC_SC)) {
 			for (t = st0; t <= en0; t += 16) {
-				__m128i sq, st, tmp, mask;
+				__m128i sq, st, tmp, mask, sc_mis_ = _mm_loadu_si128((__m128i*)((int8_t*)mis + t));
 				sq = _mm_loadu_si128((__m128i*)&sf[t]);
 				st = _mm_loadu_si128((__m128i*)&qrr[t]);
 				mask = _mm_or_si128(_mm_cmpeq_epi8(sq, m1_), _mm_cmpeq_epi8(st, m1_));
