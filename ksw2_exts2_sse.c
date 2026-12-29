@@ -21,8 +21,51 @@
 #endif
 #endif
 
+// Wider vectors. On x86, this file is also compiled for AVX2 and AVX-512BW. These builds compute the full
+// vectors of each row here and leave the rest of the row to the SSE4.1 loops, so they all fill the same cells.
+#if defined(KSW_AVX2) || defined(KSW_AVX512)
+#include <immintrin.h>
+#ifdef KSW_AVX512
+#define V_BLK 4 // number of 128-bit blocks per vector
+typedef __m512i vec_t;
+#define v_load(p)           _mm512_loadu_si512((const void*)(p))
+#define v_store(p, a)       _mm512_storeu_si512((void*)(p), a)
+#define v_set1(x)           _mm512_set1_epi8(x)
+#define v_add(a, b)         _mm512_add_epi8(a, b)
+#define v_sub(a, b)         _mm512_sub_epi8(a, b)
+#define v_max(a, b)         _mm512_max_epi8(a, b)
+#define v_or(a, b)          _mm512_or_si512(a, b)
+#define v_gt(a, b, x, y)    _mm512_mask_blend_epi8(_mm512_cmpgt_epi8_mask(a, b), y, x) // a > b? x : y
+#define v_eq(a, b, x, y)    _mm512_mask_blend_epi8(_mm512_cmpeq_epi8_mask(a, b), y, x) // a == b? x : y
+#define v_shift(a, prev)    _mm512_alignr_epi8(a, _mm512_alignr_epi64(a, prev, 6), 15) // the last byte of prev, then a without its last byte
+#define v_dup(a)            _mm512_broadcast_i32x4(a)
+#define v_last(a)           _mm512_extracti32x4_epi32(a, 3)
+#else
+#define V_BLK 2
+typedef __m256i vec_t;
+#define v_load(p)           _mm256_loadu_si256((const __m256i*)(p))
+#define v_store(p, a)       _mm256_storeu_si256((__m256i*)(p), a)
+#define v_set1(x)           _mm256_set1_epi8(x)
+#define v_add(a, b)         _mm256_add_epi8(a, b)
+#define v_sub(a, b)         _mm256_sub_epi8(a, b)
+#define v_max(a, b)         _mm256_max_epi8(a, b)
+#define v_or(a, b)          _mm256_or_si256(a, b)
+#define v_gt(a, b, x, y)    _mm256_blendv_epi8(y, x, _mm256_cmpgt_epi8(a, b))
+#define v_eq(a, b, x, y)    _mm256_blendv_epi8(y, x, _mm256_cmpeq_epi8(a, b))
+#define v_shift(a, prev)    _mm256_alignr_epi8(a, _mm256_permute2x128_si256(prev, a, 0x21), 15)
+#define v_dup(a)            _mm256_broadcastsi128_si256(a)
+#define v_last(a)           _mm256_extracti128_si256(a, 1)
+#endif
+#endif
+
 #ifdef KSW_CPU_DISPATCH
-#ifdef __SSE4_1__
+#if defined(KSW_AVX512)
+void ksw_exts2_avx512(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target, int8_t m, const int8_t *mat,
+				   int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t *junc, ksw_extz_t *ez)
+#elif defined(KSW_AVX2)
+void ksw_exts2_avx2(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target, int8_t m, const int8_t *mat,
+				   int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t *junc, ksw_extz_t *ez)
+#elif defined(__SSE4_1__)
 void ksw_exts2_sse41(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target, int8_t m, const int8_t *mat,
 				   int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t *junc, ksw_extz_t *ez)
 #else
@@ -61,6 +104,55 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 	a = _mm_sub_epi8(a, tmp); \
 	b = _mm_sub_epi8(b, tmp); \
 	a2= _mm_sub_epi8(a2, _mm_sub_epi8(z, q2_));
+
+#ifdef V_BLK
+	// The full vectors of a row, with CIGAR; _right_ is 0 for gap left-alignment and 1 for right-alignment. It
+	// starts from t and from x1_, x21_ and v1_, and leaves them as the SSE4.1 loops need them for the rest.
+#define __dp_wide(_right_) do { \
+		vec_t xp = v_dup(_mm_slli_si128(x1_, 15)), x2p = v_dup(_mm_slli_si128(x21_, 15)), vp = v_dup(_mm_slli_si128(v1_, 15)); \
+		if (t + V_BLK - 1 > en_) break; \
+		for (; t + V_BLK - 1 <= en_; t += V_BLK) { \
+			vec_t d, z, a, b, a2, a2a, xt, x2t, vt, vt1, ut, dn; \
+			if (!(flag & KSW_EZ_GENERIC_SC)) { \
+				vec_t sq = v_load(sf + t * 16), st = v_load(qrr + t * 16); \
+				z = v_eq(sq, vm1_, vN_, v_eq(st, vm1_, vN_, v_eq(sq, st, vmch_, vmis_))); \
+			} else z = v_load(&s[t]); \
+			ut = v_load(&u[t]), dn = v_load(&donor[t]); \
+			xt = v_load(&x[t]), x2t = v_load(&x2[t]), vt = v_load(&v[t]); \
+			vt1 = v_shift(vt, vp); \
+			a   = v_add(v_shift(xt, xp), vt1); \
+			b   = v_add(v_load(&y[t]), ut); \
+			a2  = v_add(v_shift(x2t, x2p), vt1); \
+			a2a = v_add(a2, v_load(&acceptor[t])); \
+			xp = xt, x2p = x2t, vp = vt; \
+			d = _right_? v_gt(z, a, v0_, v1f_) : v_gt(a, z, v1f_, v0_); \
+			z = v_max(z, a); \
+			d = _right_? v_gt(z, b, d, v2f_) : v_gt(b, z, v2f_, d); \
+			z = v_max(z, b); \
+			d = _right_? v_gt(z, a2a, d, v3f_) : v_gt(a2a, z, v3f_, d); \
+			z = v_max(z, a2a); \
+			v_store(&u[t], v_sub(z, vt1)); \
+			v_store(&v[t], v_sub(z, ut)); \
+			a  = v_sub(a, v_sub(z, vq_)); \
+			b  = v_sub(b, v_sub(z, vq_)); \
+			a2 = v_sub(a2, v_sub(z, vq2_)); \
+			v_store(&x[t], v_sub(v_max(a, v0_), vqe_)); \
+			v_store(&y[t], v_sub(v_max(b, v0_), vqe_)); \
+			v_store(&x2[t], v_sub(v_max(a2, dn), vq2_)); \
+			d = v_or(d, _right_? v_gt(v0_, a, v0_, v8f_)  : v_gt(a, v0_, v8f_, v0_)); \
+			d = v_or(d, _right_? v_gt(v0_, b, v0_, v16f_) : v_gt(b, v0_, v16f_, v0_)); \
+			d = v_or(d, _right_? v_gt(dn, a2, v0_, v32f_) : v_gt(a2, dn, v32f_, v0_)); \
+			v_store(&pr[t], d); \
+		} \
+		x1_ = _mm_srli_si128(v_last(xp), 15), x21_ = _mm_srli_si128(v_last(x2p), 15), v1_ = _mm_srli_si128(v_last(vp), 15); \
+	} while (0)
+
+	const vec_t v0_ = v_set1(0), v1f_ = v_set1(1), v2f_ = v_set1(2), v3f_ = v_set1(3), v8f_ = v_set1(0x08), v16f_ = v_set1(0x10), v32f_ = v_set1(0x20);
+	const vec_t vq_ = v_set1(q), vq2_ = v_set1(q2), vqe_ = v_set1(q + e), vmch_ = v_set1(mat[0]), vmis_ = v_set1(mat[1]);
+	const vec_t vN_ = v_set1(mat[m*m-1] == 0? -e : mat[m*m-1]), vm1_ = v_set1(m - 1);
+#else
+#define __dp_wide(_right_)
+#endif
 
 	int r, t, qe = q + e, n_col_, *off = 0, *off_end = 0, tlen_, qlen_, last_st, last_en, max_sc, min_sc, long_thres, long_diff;
 	int with_cigar = !(flag&KSW_EZ_SCORE_ONLY), approx_max = !!(flag&KSW_EZ_APPROX_MAX);
@@ -241,7 +333,11 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		}
 		// loop fission: set scores first
 		if (!(flag & KSW_EZ_GENERIC_SC)) {
-			for (t = st0; t <= en0; t += 16) {
+			t = st0;
+#ifdef V_BLK // full vectors compute their scores in the core loop
+			if (with_cigar) t = st + (en + 1 - st) / (V_BLK * 16) * (V_BLK * 16);
+#endif
+			for (; t <= en0; t += 16) {
 				__m128i sq, st, tmp, mask;
 				sq = _mm_loadu_si128((__m128i*)&sf[t]);
 				st = _mm_loadu_si128((__m128i*)&qrr[t]);
@@ -300,7 +396,9 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		} else if (!(flag&KSW_EZ_RIGHT)) { // gap left-alignment
 			__m128i *pr = p + r * n_col_ - st_;
 			off[r] = st, off_end[r] = en;
-			for (t = st_; t <= en_; ++t) {
+			t = st_;
+			__dp_wide(0);
+			for (; t <= en_; ++t) {
 				__m128i d, z, a, b, a2, a2a, xt1, x2t1, vt1, ut, tmp, tmp2;
 				__dp_code_block1;
 #ifdef __SSE4_1__
@@ -343,7 +441,9 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		} else { // gap right-alignment
 			__m128i *pr = p + r * n_col_ - st_;
 			off[r] = st, off_end[r] = en;
-			for (t = st_; t <= en_; ++t) {
+			t = st_;
+			__dp_wide(1);
+			for (; t <= en_; ++t) {
 				__m128i d, z, a, b, a2, a2a, xt1, x2t1, vt1, ut, tmp, tmp2;
 				__dp_code_block1;
 #ifdef __SSE4_1__
